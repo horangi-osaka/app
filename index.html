@@ -17,25 +17,44 @@
 
 <style>
   html, body { margin: 0; padding: 0; height: 100%; background: #fff; overflow: hidden; }
-  body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
-  iframe { display: block; width: 100%; height: 100%; border: 0; }
+  body {
+    display: flex; flex-direction: column;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  }
+  iframe { display: block; width: 100%; flex: 1; min-height: 0; border: 0; }
   #loading {
-    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: linear-gradient(#3e8a4c, #1f502a); color: #fdf8d6; font-family: -apple-system, "Hiragino Sans", sans-serif;
-    transition: opacity .3s;
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 10;
+    background: linear-gradient(#3e8a4c, #1f502a); color: #fdf8d6; transition: opacity .3s;
   }
   #loading img { width: 140px; height: 140px; border-radius: 28px; margin-bottom: 16px; }
   #loading p { margin: 0; font-size: 14px; letter-spacing: .1em; }
+
+  /* 通知をオンにする帯 */
+  #pushBar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #fff4dc; border-bottom: 1px solid #f0d9a8; font-size: 13px; line-height: 1.4; color: #222; }
+  #pushBar[hidden] { display: none; }
+  #pushBar .txt { flex: 1; }
+  #pushBar button { font: inherit; border: 0; border-radius: 8px; cursor: pointer; }
+  #pushOn { background: #e58a00; color: #fff; font-weight: 700; padding: 7px 10px; white-space: nowrap; }
+  #pushClose { background: none; color: #888; font-size: 16px; padding: 4px 6px; }
 </style>
 </head>
 <body>
   <div id="loading"><img src="apple-touch-icon.png" alt=""><p>読み込み中…</p></div>
+  <div id="pushBar" hidden>
+    <span class="txt" id="pushText"></span>
+    <button id="pushOn" hidden>通知をオンにする</button>
+    <button id="pushClose" aria-label="閉じる">✕</button>
+  </div>
   <iframe id="app" title="ホランイ大阪サッカーアカデミー" allow="clipboard-write"></iframe>
 
 <script>
   // ▼ Google Apps Script のウェブアプリのURL（/exec で終わるもの）
   var APP_URL = 'https://script.google.com/macros/s/AKfycbwzk-V39Had23r5Z7QLTieHhj1XVelgDhr7RdgHT9mU7FmuUbIqwYHiD8p-E_ZaqiIFXQ/exec';
+  // ▼ スマホ通知（OneSignal）の App ID
+  var ONESIGNAL_APP_ID = 'b000af6a-fee0-4e97-9670-6a96326ff27c';
 
+  /* ---------- アプリの表示 ---------- */
   var frame = document.getElementById('app');
   frame.onload = function () {
     var l = document.getElementById('loading');
@@ -43,6 +62,81 @@
     setTimeout(function () { l.style.display = 'none'; }, 300);
   };
   frame.src = APP_URL;
+
+  /* ---------- スマホ通知 ---------- */
+  var bar = document.getElementById('pushBar');
+  var pushText = document.getElementById('pushText');
+  var pushOn = document.getElementById('pushOn');
+  var isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+
+  function store() { try { return window.localStorage; } catch (e) { return null; } }
+  // ✕で閉じたら14日間は出さない
+  function dismissed() { var s = store(); return s && Number(s.getItem('pushDismissedAt') || 0) > Date.now() - 14 * 86400000; }
+  function hideBar() { bar.hidden = true; }
+  function showBar(text, withButton) {
+    if (dismissed()) return hideBar();
+    pushText.textContent = text; pushOn.hidden = !withButton; bar.hidden = false;
+  }
+  document.getElementById('pushClose').onclick = function () {
+    var s = store(); if (s) s.setItem('pushDismissedAt', String(Date.now()));
+    hideBar();
+  };
+
+  var OS = null;
+  function refreshBar() {
+    if (!OS) return;
+    if (!OS.Notifications.isPushSupported()) {
+      if (isIOS && !standalone) showBar('📲 ホーム画面に追加すると、雨天中止などのお知らせを通知で受け取れます', false);
+      else hideBar();
+      return;
+    }
+    if (OS.Notifications.permission) return hideBar(); // すでにオン
+    if (window.Notification && Notification.permission === 'denied') {
+      return showBar('🔕 通知がオフになっています。スマホの「設定」でこのアプリの通知を許可してください', false);
+    }
+    showBar('🔔 雨天中止などのお知らせを、スマホの通知で受け取れます', true);
+  }
+  pushOn.onclick = function () {
+    if (!OS) return;
+    OS.Notifications.requestPermission().then(function () { refreshBar(); }, function () { refreshBar(); });
+  };
+
+  var osReadyResolve;
+  var osReady = new Promise(function (r) { osReadyResolve = r; }); // 通知サービスの準備ができたら進む
+  if (ONESIGNAL_APP_ID.indexOf('【') < 0) {
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    OneSignalDeferred.push(function (OneSignal) {
+      return OneSignal.init({
+        appId: ONESIGNAL_APP_ID,
+        safari_web_id: 'web.onesignal.auto.49809676-9f7f-4916-aef3-fd94958742a1',
+        serviceWorkerPath: 'app/OneSignalSDKWorker.js',
+        serviceWorkerParam: { scope: '/app/' },
+      }).then(function () {
+        OS = OneSignal;
+        osReadyResolve(OneSignal);
+        refreshBar();
+        OneSignal.Notifications.addEventListener('permissionChange', refreshBar);
+      });
+    });
+    var sdk = document.createElement('script');
+    sdk.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
+    sdk.defer = true;
+    document.head.appendChild(sdk);
+  }
+
+  // アプリでログインした会員を通知サービスに知らせる（個別チャットの通知をその人に届けるため）
+  window.addEventListener('message', function (ev) {
+    var host = '';
+    try { host = new URL(ev.origin).hostname; } catch (e) { return; }
+    if (!/\.googleusercontent\.com$/.test(host)) return;
+    var d = ev.data || {};
+    if (d.type !== 'horangi-member') return;
+    osReady.then(function (OneSignal) {
+      var p = d.id ? OneSignal.login(String(d.id)) : OneSignal.logout();
+      if (p && p.catch) p.catch(function () { /* 何もしない */ });
+    });
+  });
 </script>
 </body>
 </html>
