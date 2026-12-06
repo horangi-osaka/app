@@ -125,12 +125,34 @@
     document.head.appendChild(sdk);
   }
 
+  /* ---------- ログイン情報の保存 ----------
+     iPhoneでは、アプリ本体（Googleの枠の中）に保存した会員コードが、アプリを閉じると消えることがある。
+     そのため会員コードや管理者の「ログインしたまま」の合言葉は、この入り口ページ側に保存しておき、
+     アプリを開いたときに本体へ渡す。 */
+  var SAVE_KEYS = ['hCode', 'hAdminTok', 'hApplyTk'];
+  function savedData() {
+    var s = store(), o = {};
+    if (s) SAVE_KEYS.forEach(function (k) { var v = s.getItem('app_' + k); if (v) o[k] = v; });
+    return o;
+  }
+
   // アプリでログインした会員を通知サービスに知らせる（個別チャットの通知をその人に届けるため）
   window.addEventListener('message', function (ev) {
     var host = '';
     try { host = new URL(ev.origin).hostname; } catch (e) { return; }
     if (!/\.googleusercontent\.com$/.test(host)) return;
     var d = ev.data || {};
+    if (d.type === 'horangi-hello') {
+      try { ev.source.postMessage({ type: 'horangi-store', data: savedData() }, ev.origin); } catch (e) { /* 何もしない */ }
+      return;
+    }
+    if (d.type === 'horangi-save') {
+      var s = store();
+      if (s && SAVE_KEYS.indexOf(d.key) >= 0) {
+        if (d.value) s.setItem('app_' + d.key, String(d.value).slice(0, 200)); else s.removeItem('app_' + d.key);
+      }
+      return;
+    }
     if (d.type !== 'horangi-member') return;
     osReady.then(function (OneSignal) {
       var p = d.id ? OneSignal.login(String(d.id)) : OneSignal.logout();
