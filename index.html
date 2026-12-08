@@ -143,7 +143,14 @@
     if (!/\.googleusercontent\.com$/.test(host)) return;
     var d = ev.data || {};
     if (d.type === 'horangi-hello') {
-      try { ev.source.postMessage({ type: 'horangi-store', data: savedData() }, ev.origin); } catch (e) { /* 何もしない */ }
+      try { ev.source.postMessage({ type: 'horangi-store', data: savedData(), canReload: true }, ev.origin); } catch (e) { /* 何もしない */ }
+      return;
+    }
+    // アプリが新しくなったとき：アプリ本体を最新の版で読み込み直す（ログイン情報はこのページに残っているので消えない）
+    if (d.type === 'horangi-reload') {
+      var l = document.getElementById('loading');
+      l.style.display = 'flex'; l.style.opacity = '1';
+      frame.src = APP_URL + '?r=' + Date.now();
       return;
     }
     if (d.type === 'horangi-save') {
